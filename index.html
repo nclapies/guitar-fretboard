@@ -309,13 +309,23 @@ function warmUp(midi = 40) {
 setTimeout(warmUp, 100);
 
 /* ---------- Touch, mouse and keyboard ---------- */
-const DRAG = 12;                 // px of sideways movement before a press becomes a scroll
+const DRAG = 8;                  // px of sideways finger movement that starts a scroll
+const MOUSE_DRAG = 12;           // same, for a mouse
+const WAIT = 80;                 // ms a lone finger waits, so a scroll can start silently
 const touches = new Map();       // pointerId -> press
 let glide = 0;
 
 function press(cell) {
   cell.classList.add("down");
   play(+cell.dataset.string, +cell.dataset.midi);
+}
+
+// Plays a touch that was still waiting to see whether it was a scroll
+function pressWaiting(t) {
+  if (!t.timer) return;
+  clearTimeout(t.timer);
+  t.timer = 0;
+  press(t.cell);
 }
 
 function lift(cell) {
@@ -328,10 +338,17 @@ board.addEventListener("pointerdown", e => {
   if (!cell || (e.pointerType === "mouse" && e.button !== 0)) return;
   cancelAnimationFrame(glide);
   if (e.pointerType === "mouse") cell.setPointerCapture(e.pointerId);
-  touches.set(e.pointerId, {
-    cell, x: e.clientX, y: e.clientY, lastX: e.clientX, lastT: e.timeStamp, v: 0, dragging: false
-  });
-  press(cell);
+  const t = {
+    cell, x: e.clientX, y: e.clientY, lastX: e.clientX, lastT: e.timeStamp, v: 0, dragging: false,
+    drag: e.pointerType === "mouse" ? MOUSE_DRAG : DRAG, timer: 0
+  };
+  touches.set(e.pointerId, t);
+  if (e.pointerType === "mouse" || touches.size > 1) {
+    touches.forEach(pressWaiting);   // a second finger means a chord: play everything now
+    press(cell);
+  } else {
+    t.timer = setTimeout(pressWaiting, WAIT, t);
+  }
 });
 
 board.addEventListener("pointermove", e => {
@@ -341,10 +358,15 @@ board.addEventListener("pointermove", e => {
     const dx = Math.abs(e.clientX - t.x), dy = Math.abs(e.clientY - t.y);
     const canScroll = scroller.scrollWidth > scroller.clientWidth;
     // Only a single finger scrolls: a held chord never slides away
-    if (touches.size > 1 || !canScroll || dx < DRAG || dx < dy) return;
+    if (touches.size > 1 || !canScroll || dx < t.drag || dx < dy) return;
     t.dragging = true;
     t.lastX = e.clientX; t.lastT = e.timeStamp;
     lift(t.cell);
+    if (t.timer) {               // still waiting: scroll without a sound
+      clearTimeout(t.timer);
+      t.timer = 0;
+      return;
+    }
     const s = +t.cell.dataset.string;
     pending = pending.filter(n => n.string !== s);
     damp(s, 0.03);
@@ -361,6 +383,14 @@ function endPress(e) {
   const t = touches.get(e.pointerId);
   if (!t) return;
   touches.delete(e.pointerId);
+  if (t.timer) {
+    if (e.type === "pointerup") {  // quick tap: play now, and stay lit long enough to see
+      pressWaiting(t);
+      setTimeout(lift, WAIT, t.cell);
+    }
+    clearTimeout(t.timer);
+    return;
+  }
   if (!t.dragging) return lift(t.cell);
   if (e.timeStamp - t.lastT > 80) return;
   let v = t.v, last = performance.now();
@@ -393,6 +423,7 @@ board.addEventListener("keyup", releaseKey);
 board.addEventListener("focusout", releaseKey);
 
 window.addEventListener("blur", () => {
+  touches.forEach(t => clearTimeout(t.timer));
   touches.clear();
   board.querySelectorAll(".down").forEach(c => c.classList.remove("down"));
 });
