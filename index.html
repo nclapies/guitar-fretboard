@@ -55,12 +55,7 @@
   input[type="checkbox"] { width: 24px; height: 24px; margin: 0; }
 
   /* Fretboard */
-  main {
-    flex: 1; display: flex; align-items: center; min-height: 0;
-    /* keep the whole fretboard clear of the notch, whichever way the phone is turned */
-    padding-left: env(safe-area-inset-left);
-    padding-right: env(safe-area-inset-right);
-  }
+  main { flex: 1; display: flex; align-items: center; min-height: 0; }
   #scroller {
     width: 100%;
     overflow-x: auto;
@@ -73,6 +68,9 @@
     grid-template-rows: repeat(6, var(--row)) 34px;
     width: 100%;
     min-width: max-content;
+    /* content inset: scrolls with the board, so both ends clear the notch but frets pass under it */
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
   }
   .wood {
     grid-row: 1 / 7;
