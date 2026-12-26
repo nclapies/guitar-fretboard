@@ -55,7 +55,12 @@
   input[type="checkbox"] { width: 24px; height: 24px; margin: 0; }
 
   /* Fretboard */
-  main { flex: 1; display: flex; align-items: center; min-height: 0; }
+  main {
+    flex: 1; display: flex; align-items: center; min-height: 0;
+    /* keep the whole fretboard clear of the notch, whichever way the phone is turned */
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
   #scroller {
     width: 100%;
     overflow-x: auto;
