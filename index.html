@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#d5dcd9">
+<title>Fretboard</title>
+<style>
+  :root {
+    --page: #d5dcd9;
+    --ink: #1f2a28;
+    --wood: #3b2420;
+    --wood-open: #2a1916;
+    --fret: #a9afae;
+    --nut: #efe8d6;
+    --string: #cfc7b4;
+    --label: #f6efe2;
+    --press: #ffc53d;
+    --row: clamp(38px, calc((100vh - 116px) / 6), 78px);
+  }
+  @supports (height: 100dvh) {
+    :root { --row: clamp(38px, calc((100dvh - 116px) / 6), 78px); }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    min-height: 100dvh;
+    background: var(--page);
+    color: var(--ink);
+    font: 600 15px/1.2 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+
+  /* Controls */
+  header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
+    touch-action: manipulation;
+  }
+  header label { display: flex; align-items: center; gap: 10px; min-height: 44px; white-space: nowrap; }
+  .volume { flex: 0 1 300px; min-width: 0; }
+  input { accent-color: var(--wood); }
+  input[type="range"] { flex: 1; min-width: 60px; height: 44px; margin: 0; }
+  input[type="checkbox"] { width: 24px; height: 24px; margin: 0; }
+
+  /* Fretboard */
+  main { flex: 1; display: flex; align-items: center; min-height: 0; }
+  #scroller {
+    width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  #board {
+    display: grid;
+    grid-template-rows: repeat(6, var(--row)) 34px;
+    width: 100%;
+    min-width: max-content;
+  }
+  .wood {
+    grid-row: 1 / 7;
+    background: var(--wood);
+    border-right: 3px solid var(--fret);
+    pointer-events: none;
+  }
+  .wood.open { background: var(--wood-open); border-right: 7px solid var(--nut); }
+  .inlay {
+    width: clamp(11px, calc(var(--row) * .22), 16px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: #cdd8d2;
+    opacity: .75;
+    place-self: center;
+    pointer-events: none;
+  }
+  .string {
+    grid-column: 1 / -1;
+    align-self: center;
+    background: var(--string);
+    box-shadow: 0 2px 2px rgb(0 0 0 / .45);
+    pointer-events: none;
+  }
+  .cell {
+    position: relative;
+    display: grid;
+    place-items: center;
+    margin: 0; padding: 0;
+    border: 0;
+    background: none;
+    color: var(--label);
+    font: inherit;
+    font-size: 16px;
+    cursor: pointer;
+    touch-action: none; /* multi-touch chords; one-finger drag scrolling is handled below */
+  }
+  .cell span {
+    display: grid;
+    place-items: center;
+    min-width: 34px; height: clamp(22px, calc(var(--row) * .5), 30px);
+    padding: 0 6px;
+    border-radius: 14px;
+    background: var(--wood);
+    pointer-events: none;
+  }
+  .cell.open span { background: var(--wood-open); }
+  .names-off .cell span { color: transparent; background: none; }
+  .cell.down span, .names-off .cell.down span { background: var(--press); }
+  .cell.down span { color: #241500; }
+  .names-off .cell.down span { color: transparent; }
+  .cell:focus { outline: none; }
+  .cell:focus-visible { outline: 3px solid var(--press); outline-offset: -4px; }
+  .num {
+    grid-row: 7;
+    display: grid;
+    place-items: center;
+    font-size: 14px;
+    touch-action: pan-x;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <label class="volume">Volume <input id="volume" type="range" min="0" max="100" value="75"></label>
+  <label><input id="names" type="checkbox" checked> Note names</label>
+</header>
+
+<main>
+  <div id="scroller"><div id="board"></div></div>
+</main>
+
+<script>
+"use strict";
+
+/* ---------- Fretboard data ---------- */
+const NOTES = ["C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"];
+const OPEN = [64, 59, 55, 50, 45, 40];          // MIDI: E4 B3 G3 D3 A2 E2 (top to bottom)
+const THICKNESS = [1.5, 2, 2.5, 3, 3.75, 4.5];  // string width in px
+const FRETS = 12;
+
+/* ---------- Build the board ---------- */
+const board = document.getElementById("board");
+const scroller = document.getElementById("scroller");
+
+const widths = [72];                            // open column, then frets narrowing slightly
+for (let f = 1; f <= FRETS; f++) widths.push(Math.round(86 - (f - 1) * 2));
+board.style.gridTemplateColumns = widths.map(w => `minmax(${w}px, ${w}fr)`).join(" ");
+
+function add(tag, className, column, row) {
+  const el = document.createElement(tag);
+  el.className = className;
+  if (column) el.style.gridColumn = column;
+  if (row) el.style.gridRow = row;
+  board.append(el);
+  return el;
+}
+
+for (let f = 0; f <= FRETS; f++) add("div", f ? "wood" : "wood open", f + 1);
+for (const f of [3, 5, 7, 9]) add("div", "inlay", f + 1, "3 / 5");
+add("div", "inlay", 13, "2 / 4");
+add("div", "inlay", 13, "4 / 6");
+OPEN.forEach((_, s) => { add("div", "string", "", s + 1).style.height = THICKNESS[s] + "px"; });
+
+OPEN.forEach((open, s) => {
+  for (let f = 0; f <= FRETS; f++) {
+    const midi = open + f;
+    const cell = add("button", f ? "cell" : "cell open", f + 1, s + 1);
+    const name = NOTES[midi % 12];
+    cell.type = "button";
+    cell.dataset.string = s;
+    cell.dataset.midi = midi;
+    cell.setAttribute("aria-label",
+      `${name}${Math.floor(midi / 12) - 1}, string ${s + 1}, ${f ? "fret " + f : "open"}`);
+    const label = document.createElement("span");
+    label.textContent = name;
+    cell.append(label);
+  }
+});
+for (let f = 0; f <= FRETS; f++) add("div", "num", f + 1).textContent = f || "Open";
+
+/* ---------- Sound: Karplus-Strong plucked string ---------- */
+let ctx, master;
+const buffers = new Map();   // one rendered pluck per pitch
+const voices = [];           // one ringing note per string
+let pending = [];            // notes pressed before the browser has unlocked audio
+
+function initAudio() {
+  if (ctx) return;
+  // Lets iOS play even with the silent switch on, where supported
+  try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
+  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" });
+  master = ctx.createGain();
+  setVolume();
+  const body = ctx.createBiquadFilter();        // a little wooden warmth
+  body.type = "peaking"; body.frequency.value = 180; body.Q.value = 0.8; body.gain.value = 3;
+  const limiter = ctx.createDynamicsCompressor(); // keeps six-note chords clean
+  limiter.threshold.value = -12; limiter.ratio.value = 8;
+  limiter.attack.value = 0.003; limiter.release.value = 0.15;
+  body.connect(limiter); limiter.connect(master); master.connect(ctx.destination);
+  initAudio.input = body;
+}
+
+function renderPluck(midi) {
+  const rate = ctx.sampleRate;
+  const freq = 440 * 2 ** ((midi - 69) / 12);
+  const seconds = 2.4 - (midi - 40) / 36;       // low strings ring a little longer
+  const length = Math.floor(rate * seconds);
+  const buffer = ctx.createBuffer(1, length, rate);
+  const out = buffer.getChannelData(0);
+
+  // Loop delay = whole samples + 0.5 (averaging filter) + fraction (all-pass), for exact tuning
+  const period = rate / freq;
+  const N = Math.floor(period - 0.6);
+  const frac = period - 0.5 - N;
+  const c = (1 - frac) / (1 + frac);
+  const feedback = 10 ** (-3 / (freq * seconds));
+
+  // The pick: softened noise, with a dip for the picking position
+  const noise = new Float32Array(N);
+  let smooth = 0;
+  for (let i = 0; i < N; i++) {
+    smooth += 0.55 * (Math.random() * 2 - 1 - smooth);
+    noise[i] = smooth;
+  }
+  const pick = Math.max(1, Math.round(N * 0.18));
+  const line = new Float32Array(N);
+  for (let i = 0; i < N; i++) line[i] = noise[i] - noise[(i - pick + N) % N];
+
+  let pos = 0, prevIn = 0, prevAvgIn = 0, prevOut = 0, peak = 0;
+  for (let i = 0; i < length; i++) {
+    const x = line[pos];
+    out[i] = x;
+    const avg = feedback * 0.5 * (x + prevIn);
+    prevIn = x;
+    const y = c * avg + prevAvgIn - c * prevOut;
+    prevAvgIn = avg; prevOut = y;
+    line[pos] = y;
+    if (++pos === N) pos = 0;
+    peak = Math.max(peak, Math.abs(x));
+  }
+  const attack = rate * 0.001, release = rate * 0.15;
+  for (let i = 0; i < length; i++) {
+    out[i] *= 0.6 / peak * Math.min(1, i / attack, (length - i) / release);
+  }
+  return buffer;
+}
+
+function getBuffer(midi) {
+  if (!buffers.has(midi)) buffers.set(midi, renderPluck(midi));
+  return buffers.get(midi);
+}
+
+function damp(string, time = 0.01) {
+  const voice = voices[string];
+  if (!voice) return;
+  voice.gain.gain.setTargetAtTime(0, ctx.currentTime, time);
+  voice.source.stop(ctx.currentTime + time * 8);
+  voices[string] = null;
+}
+
+function pluck(string, midi) {
+  damp(string);                                 // a string sounds one note at a time
+  const source = ctx.createBufferSource();
+  const gain = ctx.createGain();
+  source.buffer = getBuffer(midi);
+  source.connect(gain); gain.connect(initAudio.input);
+  source.onended = () => gain.disconnect();
+  source.start();
+  voices[string] = { source, gain };
+}
+
+function play(string, midi) {
+  initAudio();
+  if (ctx.state === "running") return pluck(string, midi);
+  pending = pending.filter(n => n.string !== string);
+  pending.push({ string, midi });
+  unlock();
+}
+
+// Phones only allow audio once the first touch is released, so retry on release
+function unlock() {
+  if (!ctx || ctx.state === "running") return;
+  ctx.resume().then(() => {
+    const notes = pending;
+    pending = [];
+    notes.forEach(n => pluck(n.string, n.midi));
+  }).catch(() => {});
+}
+for (const type of ["pointerup", "touchend", "keydown"]) document.addEventListener(type, unlock);
+
+// Prepare every pitch in small slices so presses are instant
+function warmUp(midi = 40) {
+  if (midi > 76) return;
+  try { initAudio(); getBuffer(midi); } catch (e) { return; }
+  setTimeout(warmUp, 0, midi + 1);
+}
+setTimeout(warmUp, 100);
+
+/* ---------- Touch, mouse and keyboard ---------- */
+const DRAG = 12;                 // px of sideways movement before a press becomes a scroll
+const touches = new Map();       // pointerId -> press
+let glide = 0;
+
+function press(cell) {
+  cell.classList.add("down");
+  play(+cell.dataset.string, +cell.dataset.midi);
+}
+
+function lift(cell) {
+  for (const t of touches.values()) if (t.cell === cell && !t.dragging) return;
+  cell.classList.remove("down");
+}
+
+board.addEventListener("pointerdown", e => {
+  const cell = e.target.closest(".cell");
+  if (!cell || (e.pointerType === "mouse" && e.button !== 0)) return;
+  cancelAnimationFrame(glide);
+  if (e.pointerType === "mouse") cell.setPointerCapture(e.pointerId);
+  touches.set(e.pointerId, {
+    cell, x: e.clientX, y: e.clientY, lastX: e.clientX, lastT: e.timeStamp, v: 0, dragging: false
+  });
+  press(cell);
+});
+
+board.addEventListener("pointermove", e => {
+  const t = touches.get(e.pointerId);
+  if (!t) return;
+  if (!t.dragging) {
+    const dx = Math.abs(e.clientX - t.x), dy = Math.abs(e.clientY - t.y);
+    const canScroll = scroller.scrollWidth > scroller.clientWidth;
+    // Only a single finger scrolls: a held chord never slides away
+    if (touches.size > 1 || !canScroll || dx < DRAG || dx < dy) return;
+    t.dragging = true;
+    t.lastX = e.clientX; t.lastT = e.timeStamp;
+    lift(t.cell);
+    const s = +t.cell.dataset.string;
+    pending = pending.filter(n => n.string !== s);
+    damp(s, 0.03);
+    return;
+  }
+  const step = t.lastX - e.clientX;
+  const dt = Math.max(1, e.timeStamp - t.lastT);
+  scroller.scrollLeft += step;
+  t.v = 0.6 * t.v + 0.4 * step / dt;
+  t.lastX = e.clientX; t.lastT = e.timeStamp;
+});
+
+function endPress(e) {
+  const t = touches.get(e.pointerId);
+  if (!t) return;
+  touches.delete(e.pointerId);
+  if (!t.dragging) return lift(t.cell);
+  if (e.timeStamp - t.lastT > 80) return;
+  let v = t.v, last = performance.now();
+  const coast = now => {
+    const dt = now - last;
+    last = now;
+    scroller.scrollLeft += v * dt;
+    v *= Math.exp(-dt / 250);
+    if (Math.abs(v) > 0.03) glide = requestAnimationFrame(coast);
+  };
+  glide = requestAnimationFrame(coast);
+}
+document.addEventListener("pointerup", endPress);
+document.addEventListener("pointercancel", endPress);
+
+// Stop long-press selection and magnifier on the strings
+board.addEventListener("touchstart", e => {
+  if (e.target.closest(".cell") && e.cancelable) e.preventDefault();
+}, { passive: false });
+board.addEventListener("contextmenu", e => e.preventDefault());
+
+board.addEventListener("keydown", e => {
+  const cell = e.target.closest(".cell");
+  if (!cell || e.repeat || (e.key !== "Enter" && e.key !== " ")) return;
+  e.preventDefault();
+  press(cell);
+});
+const releaseKey = e => { const c = e.target.closest(".cell"); if (c) lift(c); };
+board.addEventListener("keyup", releaseKey);
+board.addEventListener("focusout", releaseKey);
+
+window.addEventListener("blur", () => {
+  touches.clear();
+  board.querySelectorAll(".down").forEach(c => c.classList.remove("down"));
+});
+
+/* ---------- Controls ---------- */
+const volume = document.getElementById("volume");
+function setVolume() {
+  if (master) master.gain.setTargetAtTime((volume.value / 100) ** 2, ctx.currentTime, 0.01);
+}
+volume.addEventListener("input", setVolume);
+
+const names = document.getElementById("names");
+const showNames = () => board.classList.toggle("names-off", !names.checked);
+names.addEventListener("change", showNames);
+
+// Always start with the open strings at the left edge
+window.addEventListener("pageshow", () => { scroller.scrollLeft = 0; showNames(); setVolume(); });
+</script>
+</body>
+</html>
