@@ -54,8 +54,43 @@
   input[type="range"] { flex: 1; min-width: 60px; height: 44px; margin: 0; }
   input[type="checkbox"] { width: 24px; height: 24px; margin: 0; }
 
+  /* Interval practice: own row in portrait, same line as the controls in landscape */
+  main { min-height: 0; }
+  .practice { order: 1; flex: 1 0 100%; display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 44px; }
+  .practice p { flex: 1; min-width: 0; margin: 0; text-align: center; font-size: clamp(12px, 3.5vw, 15px); }
+  .practice p span { display: inline-block; }
+  .practice button {
+    flex: none;
+    height: 44px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--wood);
+    color: var(--label);
+    font: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .practice button:disabled { opacity: .4; cursor: default; }
+  .practice button:focus-visible { outline: 3px solid var(--press); outline-offset: 2px; }
+  @media (orientation: portrait), (max-width: 620px) {
+    header { flex-wrap: wrap; row-gap: 8px; }
+    .volume { flex: 1 1 100px; max-width: 300px; }
+    main { min-height: max-content; }
+    :root { --row: clamp(38px, calc((100vh - 168px) / 6), 78px); }
+    @supports (height: 100dvh) {
+      :root { --row: clamp(38px, calc((100dvh - 168px) / 6), 78px); }
+    }
+  }
+  @media (orientation: landscape) and (min-width: 620.02px) {
+    header { gap: 10px; }
+    .volume { flex: 0 1 180px; }
+    .practice { order: 0; flex: 1 1 0; }
+    .practice p { font-size: clamp(12px, 1.75vw, 15px); }
+  }
+
   /* Fretboard */
-  main { flex: 1; display: flex; align-items: center; min-height: 0; }
+  main { flex: 1; display: flex; align-items: center; }
   #scroller {
     width: 100%;
     overflow-x: auto;
@@ -137,6 +172,11 @@
 
 <header>
   <label class="volume">Volume <input id="volume" type="range" min="0" max="100" value="75"></label>
+  <div class="practice">
+    <button id="newInterval" type="button">New interval</button>
+    <p id="question" aria-live="polite"></p>
+    <button id="showNote" type="button" disabled>Show note</button>
+  </div>
   <label><input id="names" type="checkbox" checked> Note names</label>
 </header>
 
@@ -441,6 +481,38 @@ volume.addEventListener("input", setVolume);
 const names = document.getElementById("names");
 const showNames = () => board.classList.toggle("names-off", !names.checked);
 names.addEventListener("change", showNames);
+
+/* ---------- Interval practice (independent of the fretboard) ---------- */
+const INTERVALS = [              // index + 1 = semitones above the reference note
+  "Minor 2nd", "Major 2nd", "Minor 3rd", "Major 3rd", "Perfect 4th", "Tritone",
+  "Perfect 5th", "Minor 6th", "Major 6th", "Minor 7th", "Major 7th"
+];
+const question = document.getElementById("question");
+const showNote = document.getElementById("showNote");
+let pair = -1;                   // reference note and interval packed in one number
+
+function addText(text) {
+  const span = document.createElement("span");
+  span.textContent = text;
+  question.append(span);
+}
+
+document.getElementById("newInterval").addEventListener("click", () => {
+  const total = NOTES.length * INTERVALS.length;
+  let next;
+  do next = Math.floor(Math.random() * total); while (next === pair);
+  pair = next;
+  question.textContent = "";
+  addText(`${NOTES[pair % 12]} → ${INTERVALS[Math.floor(pair / 12)]} up`);
+  showNote.disabled = false;
+});
+
+showNote.addEventListener("click", () => {
+  const semitones = Math.floor(pair / 12) + 1;
+  question.append(" ");
+  addText(`= ${NOTES[(pair % 12 + semitones) % 12]}`);
+  showNote.disabled = true;
+});
 
 // Always start with the open strings at the left edge
 window.addEventListener("pageshow", () => { scroller.scrollLeft = 0; showNames(); setVolume(); });
