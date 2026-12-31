@@ -127,12 +127,31 @@
     pointer-events: none;
   }
   .string {
-    grid-column: 1 / -1;
+    grid-column: 2 / -1;
     align-self: center;
     background: var(--string);
     box-shadow: 0 2px 2px rgb(0 0 0 / .45);
     pointer-events: none;
   }
+  /* String selectors for ear training */
+  input.pick[type="checkbox"] {
+    -webkit-appearance: none;
+    appearance: none;
+    display: grid;
+    place-items: center;
+    width: 100%; height: 100%;
+    cursor: pointer;
+    touch-action: pan-x;
+  }
+  .pick::before {
+    content: "";
+    width: 22px; height: 22px;
+    border: 2px solid var(--wood);
+    border-radius: 50%;
+  }
+  .pick:checked::before { background: var(--wood); box-shadow: inset 0 0 0 4px var(--page); }
+  .pick:focus { outline: none; }
+  .pick:focus-visible { outline: 3px solid var(--press); outline-offset: -4px; }
   .cell {
     position: relative;
     display: grid;
@@ -203,12 +222,13 @@ const scroller = document.getElementById("scroller");
 
 const widths = [72];                            // open column, then frets narrowing slightly
 for (let f = 1; f <= FRETS; f++) widths.push(Math.round(86 - (f - 1) * 2));
-board.style.gridTemplateColumns = widths.map(w => `minmax(${w}px, ${w}fr)`).join(" ");
+// First column: string selectors, then the open strings and the frets
+board.style.gridTemplateColumns = "44px " + widths.map(w => `minmax(${w}px, ${w}fr)`).join(" ");
 
 function add(tag, className, column, row) {
   const el = document.createElement(tag);
   el.className = className;
-  if (column) el.style.gridColumn = column;
+  if (typeof column === "number") el.style.gridColumn = column + 1;
   if (row) el.style.gridRow = row;
   board.append(el);
   return el;
@@ -219,6 +239,14 @@ for (const f of [3, 5, 7, 9]) add("div", "inlay", f + 1, "3 / 5");
 add("div", "inlay", 13, "2 / 4");
 add("div", "inlay", 13, "4 / 6");
 OPEN.forEach((_, s) => { add("div", "string", "", s + 1).style.height = THICKNESS[s] + "px"; });
+
+const picks = OPEN.map((open, s) => {
+  const pick = add("input", "pick", 0, s + 1);
+  pick.type = "checkbox";
+  pick.autocomplete = "off";
+  pick.setAttribute("aria-label", `Practice intervals on string ${s + 1} (${NOTES[open % 12]})`);
+  return pick;
+});
 
 OPEN.forEach((open, s) => {
   for (let f = 0; f <= FRETS; f++) {
@@ -525,12 +553,23 @@ function startQuiz() {
   quizVoices[0].gain.gain.setTargetAtTime(0, start + GAP, 0.05); // root fades as the second note starts
 }
 
+// One string at a time; tapping the selected one again clears it
+picks.forEach(pick => pick.addEventListener("change", () => {
+  for (const other of picks) if (other !== pick) other.checked = false;
+}));
+
+function randomQuestion() {
+  const semitones = 1 + Math.floor(Math.random() * INTERVALS.length);
+  const string = picks.findIndex(pick => pick.checked);
+  // With a string selected, both notes stay on it, between the open note and the last fret
+  const lowest = string < 0 ? LOWEST_ROOT : OPEN[string];
+  const roots = string < 0 ? 12 : FRETS + 1 - semitones;
+  return { root: lowest + Math.floor(Math.random() * roots), semitones };
+}
+
 document.getElementById("newInterval").addEventListener("click", () => {
   const last = quiz;
-  do quiz = {
-    root: LOWEST_ROOT + Math.floor(Math.random() * 12),
-    semitones: 1 + Math.floor(Math.random() * INTERVALS.length)
-  };
+  do quiz = randomQuestion();
   while (last && last.root === quiz.root && last.semitones === quiz.semitones);
   answer.textContent = "";
   replay.disabled = reveal.disabled = false;
